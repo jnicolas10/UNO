@@ -68,6 +68,7 @@ UnoGame.exe
 * Add card values/numbers (`0-9`) and special action cards (Skip, Reverse, Draw Two, Wild, Wild Draw Four) so matching works by both color and value.
 * Expand the circular doubly linked list to support 3-4 players (taking advantage of `prev` pointers for Reverse cards).
 * Add an `"UNO!"` callout button and penalty rule when a player has 1 card left.
+* Add bots and support 1-3 bots that can make decisions on their own.
 
 ### Known Issues
 
