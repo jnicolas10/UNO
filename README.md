@@ -19,12 +19,12 @@ A two-player, pass-and-play desktop implementation of UNO written in C++ using t
 
 ## Data Structures Used
 
-1. **Circular Doubly Linked List (`struct Player`):**
-   * Connects `player1` and `player2` via `next` and `prev` pointers (`player1.next = &player2`, `player2.next = &player1`) so `nextTurn()` advances cleanly via `current = current->next` and scales easily to additional players.
-2. **Stacks (`std::stack<Card> drawPile` and `std::stack<Card> discardPile`):**
-   * Implements LIFO behavior for both decks: `drawCard()` pops from the top of `drawPile`, and `playCard()` pushes played cards onto `discardPile` while checking `discardPile.top().color` for valid moves.
-3. **Dynamic Arrays (`std::vector<Card>`):**
-   * Stores each player's active hand (`player->hand`), supporting dynamic insertion via `push_back()` when drawing and index-based removal via `erase(begin() + index)` when playing a card. Also used as a temporary buffer in `shuffleDeck()` and `drawCard()` to run `std::shuffle()`.
+1. **Circular doubly linked list** - Store between two and four players and manage the order of their turns.
+2. **Lists** - A circular doubly linked list stores both players and switches turns. A vector stores each player’s cards. 
+3. **Stack** - Two stacks store the draw pile and discard pile. Cards are pushed and popped from the top. 
+4. **Hash table** - Store and retrieve card color information and properties. 
+5. **Tree** - Implement a decision tree that determines what action a bot should take. 
+6. **Graph** - Represent valid transitions between game states, such as playing, drawing, ending a turn and winning.
 
 ## How to Build and Run
 
