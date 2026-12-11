@@ -1,6 +1,6 @@
-# UNO - Two Players (Build Checkpoint)
+# UNO - Cross-Platform Desktop Edition (Windows & macOS)
 
-A two-player, pass-and-play desktop implementation of UNO written in C++ using the native Windows GDI API (`<windows.h>`). Players take turns matching colors on the discard pile, drawing cards when unable to play, and racing to empty their hand first.
+A zero-dependency desktop implementation of UNO written in C++ using native OS graphics APIs—**Win32 GDI** (`<windows.h>`) on Windows and **Cocoa / CoreGraphics** (`-framework Cocoa`) on macOS. Play pass-and-play against a friend or switch to single-player mode against an AI Bot.
 
 ## Contributors
 
@@ -9,69 +9,37 @@ A two-player, pass-and-play desktop implementation of UNO written in C++ using t
 
 ## Project Overview & Features
 
-* **Turn-Based Pass-and-Play:** Includes a `"Ready"` transition screen (`hidden = true`) between turns to conceal the active player's hand on a shared screen.
+* **Zero-Dependency Cross-Platform Windowing:** Compiles natively on both **Windows** and **macOS** without external libraries (no SDL2 or third-party packages required). Includes preconfigured `.vscode/tasks.json` and `.vscode/launch.json` so the VS Code **Play (▶)** button works out of the box on both platforms.
+
+* **Two Game Modes (2 Players & vs AI Bot):**
+  * **Pass-and-Play (2 Players):** Includes a `"Ready"` privacy transition screen (`hidden = true`) between turns to conceal the active player's hand on a shared screen.
+  * **Single-Player vs AI Bot:** Toggle between `Mode: 2 Players` and `Mode: vs AI Bot` at any time. In Bot mode, the AI uses a native OS timer (`CFRunLoopTimerCreate` on macOS, `SetTimer` on Windows) to evaluate its hand for matching colors, draw when needed, play valid cards after a 650ms thinking delay, and report the played color back to Player 1.
 * **Core UNO Gameplay:**
   * Initializes a 40-card deck (10 cards each of Red, Blue, Green, and Yellow) shuffled with `std::mt19937`.
   * Deals 3 cards to each player (`Draw: 33` remaining after dealing 6 cards and placing 1 card on the discard pile).
-  * Enforces color-matching rules against the top card of `discardPile`. If a player has no match, they can draw once (`drewCard = true`), and if they still have no matching color, they are allowed to play any color in their hand.
-  * Automatically recycles the discard pile (keeping the top card) back into `drawPile` and reshuffles whenever `drawPile` runs empty.
-* **Win Condition & Reset:** Detects when `current->hand.empty()` is reached (`"Player 1 WINS!"` / `"Player 2 WINS!"`) and includes a **Shuffle / Restart** button to reset the game state at any time.
+  * Enforces color-matching rules against the top card of `discardPile`. If a player has no match, they can draw once (`drewCard = true`), and if they still have no matching color, they may play any color in their hand.
+  * Automatically recycles the discard pile (keeping the top card) back into `drawPile` and reshuffles whenever `drawPile` runs empty, and safely handles the edge case where all 40 cards are held in players' hands simultaneously.
+* **Responsive UI & Dynamic Hand Scaling:**
+  * Top-right **Shuffle / Restart** and **Mode** buttons dynamically anchor to the window width and support High-DPI / Retina displays.
+  * Player hands automatically adjust column counts and card dimensions when holding large numbers of cards (`> 30`) so cards never render off-screen.
 
 ## Data Structures Used
 
-1. **Circular doubly linked list** - Store between two and four players and manage the order of their turns.
-2. **Lists** - A circular doubly linked list stores both players and switches turns. A vector stores each player’s cards. 
-3. **Stack** - Two stacks store the draw pile and discard pile. Cards are pushed and popped from the top. 
-4. **Hash table** - Store and retrieve card color information and properties. 
-5. **Tree** - Implement a decision tree that determines what action a bot should take. 
-6. **Graph** - Represent valid transitions between game states, such as playing, drawing, ending a turn and winning.
+1. **Circular doubly linked list (`Player`)** – Connects players (`next` and `prev` pointers) to manage turn rotation and support future reverse-order mechanics.
+2. **Dynamic Array (`std::vector<Card>`)** – Stores each player's hand and dynamically resizes as cards are drawn or played.
+3. **Stack (`std::stack<Card>`)** – Two LIFO stacks manage the `drawPile` and `discardPile`, pushing and popping cards from the top.
+4. **Lookup Table (`RGBColor[]` / `MAC_FONT[]`)** – Maps card color indices (`0–3`) to RGB values and ASCII characters to 5x7 bitmap glyphs for dependency-free rendering on macOS.
+5. **Rule-Based AI Decision Logic (`executeBotTurn`)** – Evaluates valid color matches, draw conditions, and fallback plays for the computer opponent.
 
 ## How to Build and Run
 
 ### Prerequisites
-* Windows OS (uses Win32 API / GDI: `user32.lib` and `gdi32.lib`)
-* A C++11 (or newer) compiler such as **MSVC (Visual Studio)** or **MinGW-w64 (`g++`)**
+* **macOS:** Xcode Command Line Tools (`xcode-select --install`) — provides `clang++` and the built-in Cocoa / CoreFoundation frameworks.
+* **Windows:** MinGW-w64 (`g++`) or Visual Studio MSVC (`cl`) — uses built-in `user32.lib` and `gdi32.lib`.
+* **VS Code (Optional):** Install the Microsoft **C/C++** extension to build and launch directly with the **Play (▶)** button or **F5**.
 
-### Clone & Compile
+### Clone the Repository
 
 ```bash
 git clone <your-repo-url>
-cd <your-repo-folder>
-```
-
-**Using MinGW (`g++`):**
-```bash
-g++ -std=c++17 UnoGame.cpp -o UnoGame.exe -lgdi32 -luser32
-./UnoGame.exe
-```
-
-**Using Visual Studio Developer Command Prompt (`cl`):**
-```bash
-cl /EHsc UnoGame.cpp user32.lib gdi32.lib
-UnoGame.exe
-```
-
-## Sample Run / Gameplay Walkthrough
-
-1. **Initialization (`newGame()`):** The 40-card deck is shuffled, 3 cards are dealt to Player 1 and Player 2 (`Draw: 33`), and 1 starting color is placed on the Discard Pile. The status displays `"Player 1: Click Ready"` with the **Ready** button hiding Player 1's hand.
-2. **Revealing & Drawing:** Player 1 clicks **Ready** (`"Player 1's turn"`). Having no card matching the Discard Pile's color, Player 1 clicks the **UNO** draw pile (`Draw: 32`).
-3. **Playing & Turn Switching:** If the drawn card matches, `"Play a matching card"` appears; if not, `"You may play any color"` appears. Once Player 1 clicks a valid card, it pushes to `discardPile`, removes from `player1.hand`, and triggers `nextTurn()` (`"Player 2: Click Ready"`).
-4. **Victory:** Turns alternate until one player plays their final card (`hand.size() == 0`), setting `gameOver = true` and displaying `"Player 1 WINS!"` or `"Player 2 WINS!"`.
-
-## Project Status
-### Completed Work
-* Full Win32 GDI graphical interface (`850x680` window) rendering card counts, Draw Pile, Discard Pile, status messages, and interactive hitboxes.
-* Circular doubly linked list turn rotation, LIFO draw/discard stacks, and automatic discard-to-draw pile reshuffling.
-* Privacy buffer (`hidden` state with **Ready** button) and game reset functionality (**Shuffle / Restart**).
-
-### Remaining Work
-* Add card values/numbers (`0-9`) and special action cards (Skip, Reverse, Draw Two, Wild, Wild Draw Four) so matching works by both color and value.
-* Expand the circular doubly linked list to support 3-4 players (taking advantage of `prev` pointers for Reverse cards).
-* Add an `"UNO!"` callout button and penalty rule when a player has 1 card left.
-* Add bots and support 1-3 bots that can make decisions on their own.
-
-### Known Issues
-
-* **UI Overlap on Small Windows / High DPI:** On displays with Windows display scaling (>100%) or narrower window bounds, the **Shuffle / Restart** button at `x = 650, w = 150` can appear close to or slightly clipped at the right edge of the `850px` window.
-* **Hand Overflow Beyond 20 Cards:** Player hands render in rows of 10 (`x = 40 + (i % 10) * 76`, `y = 330 + (i / 10) * 75`), meaning hands exceeding ~30 cards would render past the bottom of the `680px` window.
-* **No Draw-Pile Empty Edge Case Handling:** If every single card in the 40-card deck is held in players' hands simultaneously (`drawPile.empty()` and `discardPile.size() <= 1`), clicking the draw pile sets `drewCard = true` without adding a card.
+cd UNO

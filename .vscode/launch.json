@@ -1,0 +1,24 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Run UNO Game",
+            "type": "cppdbg",
+            "request": "launch",
+            "cwd": "${fileDirname}",
+            "stopAtEntry": false,
+            "osx": {
+                "preLaunchTask": "C/C++: clang++ build active file",
+                "program": "${fileDirname}/${fileBasenameNoExtension}",
+                "MIMode": "lldb",
+                "externalConsole": false
+            },
+            "windows": {
+                "preLaunchTask": "C/C++: g++.exe build active file",
+                "program": "${fileDirname}\\${fileBasenameNoExtension}.exe",
+                "MIMode": "gdb",
+                "externalConsole": false
+            }
+        }
+    ]
+}
