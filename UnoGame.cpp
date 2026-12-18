@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cctype>
 #include <iostream>
 #include <random>
 #include <stack>
@@ -33,12 +34,18 @@ struct RGBColor {
 
 struct Card {
     int color; // 0: Red, 1: Blue, 2: Green, 3: Yellow
+    int number; // 0 through 9
 };
+
+bool matchesCard(const Card& a, const Card& b) {
+    return a.color == b.color || a.number == b.number;
+}
 
 struct Player {
     string name;
     vector<Card> hand;
     unordered_map<int, int> colorCounts;
+    unordered_map<int, int> numberCounts;
     bool isBot = false;
     Player* next = nullptr;
     Player* prev = nullptr;
@@ -46,13 +53,18 @@ struct Player {
     void addCard(Card card) {
         hand.push_back(card);
         colorCounts[card.color]++;
+        numberCounts[card.number]++;
     }
 
     void removeCard(int index) {
-        int color = hand[index].color;
-        auto it = colorCounts.find(color);
-        if (--it->second == 0) {
-            colorCounts.erase(it);
+        Card card = hand[index];
+        auto colorIt = colorCounts.find(card.color);
+        if (--colorIt->second == 0) {
+            colorCounts.erase(colorIt);
+        }
+        auto numberIt = numberCounts.find(card.number);
+        if (--numberIt->second == 0) {
+            numberCounts.erase(numberIt);
         }
         hand.erase(hand.begin() + index);
     }
@@ -60,11 +72,17 @@ struct Player {
     void clearHand() {
         hand.clear();
         colorCounts.clear();
+        numberCounts.clear();
     }
 
     bool hasColor(int color) const {
         auto it = colorCounts.find(color);
         return it != colorCounts.end() && it->second > 0;
+    }
+
+    bool hasNumber(int number) const {
+        auto it = numberCounts.find(number);
+        return it != numberCounts.end() && it->second > 0;
     }
 };
 
@@ -197,7 +215,9 @@ bool drawCard(Player* player) {
 
 bool hasMatch(Player* p = current) {
     if (discardPile.empty()) return true;
-    return p != nullptr && p->hasColor(discardPile.top().color);
+    const Card& top = discardPile.top();
+    return p != nullptr &&
+           (p->hasColor(top.color) || p->hasNumber(top.number));
 }
 
 void nextTurn() {
@@ -237,7 +257,7 @@ void newGame() {
     vector<Card> deck;
     for (int c = 0; c < 4; c++) {
         for (int i = 0; i < 10; i++) {
-            deck.push_back({c});
+            deck.push_back({c, i});
         }
     }
 
@@ -266,7 +286,7 @@ void playCard(int index) {
 
     Card card = current->hand[index];
 
-    if (card.color == discardPile.top().color || (drewCard && !hasMatch())) {
+    if (matchesCard(card, discardPile.top()) || (drewCard && !hasMatch())) {
         discardPile.push(card);
         current->removeCard(index);
 
@@ -334,9 +354,9 @@ void executeBotTurn() {
     }
 
     if (action == BotAction::PlayMatch) {
-        int topColor = discardPile.top().color;
+        const Card top = discardPile.top();
         for (int i = 0; i < (int)current->hand.size(); i++) {
-            if (current->hand[i].color == topColor) {
+            if (matchesCard(current->hand[i], top)) {
                 playCard(i);
                 return;
             }
@@ -350,6 +370,34 @@ void executeBotTurn() {
     }
 }
 
+// Reserve extra board space only in player-vs-bot mode.
+int boardOffset() {
+    return vsBotMode ? 55 : 0;
+}
+
+struct BotHandLayout {
+    int startX, startY, cardW, cardH, step;
+};
+
+BotHandLayout getBotHandLayout(int winW, int count) {
+    BotHandLayout L = {35, 115, 32, 46, 40};
+    if (count > 1) {
+        L.step = max(1, min(L.step, (winW - 70 - L.cardW) / (count - 1)));
+    }
+    return L;
+}
+
+// In bot mode the user's hand remains visible while the bot is thinking.
+// Never return the bot's private hand for face-up rendering.
+const Player* faceUpPlayer() {
+    if (gameOver || hidden) return nullptr;
+    return vsBotMode ? &player1 : current;
+}
+
+RGBColor numberInk(Card card) {
+    return card.color == 3 ? RGBColor{30, 30, 30} : RGBColor{255, 255, 255};
+}
+
 struct HandLayout {
     int cols, cardW, cardH, gapX, gapY, startX, startY;
 };
@@ -357,7 +405,7 @@ struct HandLayout {
 HandLayout getHandLayout(int winW, int winH, int handSize) {
     HandLayout L;
     L.startX = 35;
-    L.startY = 340;
+    L.startY = 340 + boardOffset();
     int availW = max(200, winW - 70);
     int availH = max(120, winH - L.startY - 25);
 
@@ -404,14 +452,14 @@ void handleMouseClick(int mx, int my, int winW, int winH) {
     if (gameOver || current->isBot) return;
 
     if (hidden) {
-        if (clicked(mx, my, 340, 300, 140, 50)) {
+        if (clicked(mx, my, 340, 300 + boardOffset(), 140, 50)) {
             changeState(GameState::HumanTurn);
             message = current->name + "'s turn";
         }
         return;
     }
 
-    if (clicked(mx, my, 250, 130, 100, 130)) {
+    if (clicked(mx, my, 250, 130 + boardOffset(), 100, 130)) {
         if (hasMatch()) {
             message = "You have a matching card!";
         } else if (!drewCard) {
@@ -427,7 +475,7 @@ void handleMouseClick(int mx, int my, int winW, int winH) {
             } else if (hasMatch()) {
                 message = "Play a matching card";
             } else {
-                message = "You may play any color";
+                message = "You may play any card";
             }
         }
         return;
@@ -460,6 +508,28 @@ void winDrawRect(HDC hdc, int x, int y, int w, int h, RGBColor c) {
     FillRect(hdc, &rect, brush);
     DeleteObject(brush);
     FrameRect(hdc, &rect, (HBRUSH)GetStockObject(WHITE_BRUSH));
+}
+
+void winDrawCard(HDC hdc, int x, int y, int w, int h, Card card) {
+    winDrawRect(hdc, x, y, w, h, paletteColors[card.color]);
+    string digit = to_string(card.number);
+    HFONT font = CreateFontA(-max(12, min(w, h) * 2 / 3), 0, 0, 0, FW_BOLD,
+                            FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                            CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH, "Arial");
+    HGDIOBJ oldFont = SelectObject(hdc, font);
+    RGBColor ink = numberInk(card);
+    COLORREF oldColor = SetTextColor(hdc, RGB(ink.r, ink.g, ink.b));
+    RECT area = {x, y, x + w, y + h};
+    DrawTextA(hdc, digit.c_str(), (int)digit.size(), &area,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    SetTextColor(hdc, oldColor);
+    SelectObject(hdc, oldFont);
+    DeleteObject(font);
+}
+
+void winDrawBack(HDC hdc, int x, int y, int w, int h) {
+    winDrawRect(hdc, x, y, w, h, {23, 38, 61});
+    winDrawRect(hdc, x + 5, y + 5, w - 10, h - 10, {62, 92, 129});
 }
 
 LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -508,27 +578,37 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             winDrawRect(hdc, modeBtnX, 70, modeBtnW, modeBtnH, {45, 75, 110});
             winDrawText(hdc, modeBtnX + 42, 82, vsBotMode ? "Mode: vs AI Bot" : "Mode: 2 Players");
 
-            winDrawRect(hdc, 250, 130, 100, 130, {20, 20, 20});
-            winDrawText(hdc, 282, 185, "UNO");
-            winDrawText(hdc, 260, 270, "Draw: " + to_string(drawPile.size()));
+            if (vsBotMode) {
+                int count = (int)player2.hand.size();
+                BotHandLayout B = getBotHandLayout(winW, count);
+                for (int i = 0; i < count; i++) {
+                    winDrawBack(hdc, B.startX + i * B.step, B.startY, B.cardW, B.cardH);
+                }
+            }
+
+            int offset = boardOffset();
+            winDrawBack(hdc, 250, 130 + offset, 100, 130);
+            winDrawText(hdc, 282, 185 + offset, "DRAW");
+            winDrawText(hdc, 260, 270 + offset, "Draw: " + to_string(drawPile.size()));
 
             if (!discardPile.empty()) {
-                winDrawRect(hdc, 450, 130, 100, 130, paletteColors[discardPile.top().color]);
+                winDrawCard(hdc, 450, 130 + offset, 100, 130, discardPile.top());
             }
-            winDrawText(hdc, 458, 270, "Discard Pile");
-            winDrawText(hdc, 30, 305, message);
+            winDrawText(hdc, 458, 270 + offset, "Discard Pile");
+            winDrawText(hdc, 30, 305 + offset, message);
 
-            if (!gameOver) {
-                if (hidden) {
-                    winDrawRect(hdc, 340, 300, 140, 50, {60, 60, 60});
-                    winDrawText(hdc, 388, 317, "Ready");
-                } else {
-                    HandLayout L = getHandLayout(winW, winH, (int)current->hand.size());
-                    for (int i = 0; i < (int)current->hand.size(); i++) {
-                        int x = L.startX + (i % L.cols) * (L.cardW + L.gapX);
-                        int y = L.startY + (i / L.cols) * (L.cardH + L.gapY);
-                        winDrawRect(hdc, x, y, L.cardW, L.cardH, paletteColors[current->hand[i].color]);
-                    }
+            if (!gameOver && hidden) {
+                winDrawRect(hdc, 340, 300 + offset, 140, 50, {60, 60, 60});
+                winDrawText(hdc, 388, 317 + offset, "Ready");
+            }
+
+            const Player* visible = faceUpPlayer();
+            if (visible) {
+                HandLayout L = getHandLayout(winW, winH, (int)visible->hand.size());
+                for (int i = 0; i < (int)visible->hand.size(); i++) {
+                    int x = L.startX + (i % L.cols) * (L.cardW + L.gapX);
+                    int y = L.startY + (i / L.cols) * (L.cardH + L.gapY);
+                    winDrawCard(hdc, x, y, L.cardW, L.cardH, visible->hand[i]);
                 }
             }
 
@@ -625,8 +705,9 @@ id cls(const char* name) {
     return (id)objc_getClass(name);
 }
 
-void cgDrawText(CGContextRef ctx, int x, int y, int winH, const string& str, int scale = 2) {
-    CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 1.0);
+void cgDrawText(CGContextRef ctx, int x, int y, int winH, const string& str,
+                int scale = 2, RGBColor ink = RGBColor{255, 255, 255}) {
+    CGContextSetRGBFillColor(ctx, ink.r / 255.0, ink.g / 255.0, ink.b / 255.0, 1.0);
     int cursorX = x;
     for (char raw : str) {
         char c = (char)toupper((unsigned char)raw);
@@ -658,6 +739,18 @@ void cgDrawRect(CGContextRef ctx, int x, int y, int w, int h, int winH, RGBColor
     CGContextStrokeRect(ctx, rect);
 }
 
+void cgDrawCard(CGContextRef ctx, int x, int y, int w, int h, int winH, Card card) {
+    cgDrawRect(ctx, x, y, w, h, winH, paletteColors[card.color]);
+    int scale = max(1, min(w, h) / 10);
+    cgDrawText(ctx, x + (w - 5 * scale) / 2, y + (h - 7 * scale) / 2,
+               winH, to_string(card.number), scale, numberInk(card));
+}
+
+void cgDrawBack(CGContextRef ctx, int x, int y, int w, int h, int winH) {
+    cgDrawRect(ctx, x, y, w, h, winH, {23, 38, 61});
+    cgDrawRect(ctx, x + 5, y + 5, w - 10, h - 10, winH, {62, 92, 129});
+}
+
 void onDrawRect(id self, SEL _cmd, CGRect dirtyRect) {
     CGRect bounds = msgSendStret<CGRect>(self, "bounds");
     int winW = (int)bounds.size.width;
@@ -683,28 +776,37 @@ void onDrawRect(id self, SEL _cmd, CGRect dirtyRect) {
     cgDrawRect(ctx, modeBtnX, 70, modeBtnW, modeBtnH, winH, {45, 75, 110});
     cgDrawText(ctx, modeBtnX + 12, 83, winH, vsBotMode ? "MODE: VS AI BOT" : "MODE: 2 PLAYERS", 2);
 
-    cgDrawRect(ctx, 250, 130, 100, 130, winH, {20, 20, 20});
-    cgDrawText(ctx, 276, 185, winH, "UNO", 3);
-    cgDrawText(ctx, 252, 270, winH, "DRAW: " + to_string(drawPile.size()), 2);
+    if (vsBotMode) {
+        int count = (int)player2.hand.size();
+        BotHandLayout B = getBotHandLayout(winW, count);
+        for (int i = 0; i < count; i++) {
+            cgDrawBack(ctx, B.startX + i * B.step, B.startY, B.cardW, B.cardH, winH);
+        }
+    }
+
+    int offset = boardOffset();
+    cgDrawBack(ctx, 250, 130 + offset, 100, 130, winH);
+    cgDrawText(ctx, 276, 185 + offset, winH, "DRAW", 2);
+    cgDrawText(ctx, 252, 270 + offset, winH, "DRAW: " + to_string(drawPile.size()), 2);
 
     if (!discardPile.empty()) {
-        cgDrawRect(ctx, 450, 130, 100, 130, winH, paletteColors[discardPile.top().color]);
+        cgDrawCard(ctx, 450, 130 + offset, 100, 130, winH, discardPile.top());
     }
-    cgDrawText(ctx, 445, 270, winH, "DISCARD PILE", 2);
+    cgDrawText(ctx, 445, 270 + offset, winH, "DISCARD PILE", 2);
+    cgDrawText(ctx, 30, 305 + offset, winH, message, 2);
 
-    cgDrawText(ctx, 30, 305, winH, message, 2);
+    if (!gameOver && hidden) {
+        cgDrawRect(ctx, 340, 300 + offset, 140, 50, winH, {60, 60, 60});
+        cgDrawText(ctx, 378, 318 + offset, winH, "READY", 2);
+    }
 
-    if (!gameOver) {
-        if (hidden) {
-            cgDrawRect(ctx, 340, 300, 140, 50, winH, {60, 60, 60});
-            cgDrawText(ctx, 378, 318, winH, "READY", 2);
-        } else {
-            HandLayout L = getHandLayout(winW, winH, (int)current->hand.size());
-            for (int i = 0; i < (int)current->hand.size(); i++) {
-                int x = L.startX + (i % L.cols) * (L.cardW + L.gapX);
-                int y = L.startY + (i / L.cols) * (L.cardH + L.gapY);
-                cgDrawRect(ctx, x, y, L.cardW, L.cardH, winH, paletteColors[current->hand[i].color]);
-            }
+    const Player* visible = faceUpPlayer();
+    if (visible) {
+        HandLayout L = getHandLayout(winW, winH, (int)visible->hand.size());
+        for (int i = 0; i < (int)visible->hand.size(); i++) {
+            int x = L.startX + (i % L.cols) * (L.cardW + L.gapX);
+            int y = L.startY + (i / L.cols) * (L.cardH + L.gapY);
+            cgDrawCard(ctx, x, y, L.cardW, L.cardH, winH, visible->hand[i]);
         }
     }
 }
