@@ -5,6 +5,8 @@
 #include <random>
 #include <stack>
 #include <string>
+#include <stdexcept>
+#include <unordered_map>
 #include <vector>
 
 #ifdef _WIN32
@@ -36,9 +38,34 @@ struct Card {
 struct Player {
     string name;
     vector<Card> hand;
+    unordered_map<int, int> colorCounts;
     bool isBot = false;
     Player* next = nullptr;
     Player* prev = nullptr;
+
+    void addCard(Card card) {
+        hand.push_back(card);
+        colorCounts[card.color]++;
+    }
+
+    void removeCard(int index) {
+        int color = hand[index].color;
+        auto it = colorCounts.find(color);
+        if (--it->second == 0) {
+            colorCounts.erase(it);
+        }
+        hand.erase(hand.begin() + index);
+    }
+
+    void clearHand() {
+        hand.clear();
+        colorCounts.clear();
+    }
+
+    bool hasColor(int color) const {
+        auto it = colorCounts.find(color);
+        return it != colorCounts.end() && it->second > 0;
+    }
 };
 
 Player player1;
@@ -58,6 +85,74 @@ bool botPending = false;
 chrono::steady_clock::time_point botExecuteTime;
 
 string message;
+
+// Graph: each vertex is a game state; each directed edge is a legal transition.
+enum class GameState {
+    Ready, HumanTurn, HumanAfterDraw, BotTurn, BotAfterDraw, Won, Count
+};
+
+class GameStateGraph {
+    vector<vector<GameState>> adjacency;
+    GameState state = GameState::Ready;
+
+    static size_t index(GameState s) {
+        return static_cast<size_t>(s);
+    }
+
+    void addEdge(GameState from, GameState to) {
+        adjacency[index(from)].push_back(to);
+    }
+
+public:
+    GameStateGraph() : adjacency(index(GameState::Count)) {
+        addEdge(GameState::Ready, GameState::HumanTurn);
+        addEdge(GameState::HumanTurn, GameState::HumanAfterDraw);
+        addEdge(GameState::BotTurn, GameState::BotAfterDraw);
+
+        for (GameState from : {GameState::HumanTurn, GameState::HumanAfterDraw,
+                               GameState::BotTurn, GameState::BotAfterDraw}) {
+            addEdge(from, GameState::Ready);
+            addEdge(from, GameState::BotTurn);
+            addEdge(from, GameState::Won);
+        }
+    }
+
+    GameState currentState() const {
+        return state;
+    }
+
+    bool canTransition(GameState to) const {
+        const auto& neighbors = adjacency[index(state)];
+        return find(neighbors.begin(), neighbors.end(), to) != neighbors.end();
+    }
+
+    bool transition(GameState to) {
+        if (!canTransition(to)) return false;
+        state = to;
+        return true;
+    }
+
+    void reset() {
+        state = GameState::Ready;
+    }
+};
+
+GameStateGraph gameGraph;
+
+void syncGameFlags() {
+    GameState state = gameGraph.currentState();
+    hidden = state == GameState::Ready;
+    gameOver = state == GameState::Won;
+    drewCard = state == GameState::HumanAfterDraw ||
+               state == GameState::BotAfterDraw;
+}
+
+void changeState(GameState next) {
+    if (!gameGraph.transition(next)) {
+        throw logic_error("Invalid game-state transition");
+    }
+    syncGameFlags();
+}
 
 RGBColor paletteColors[] = {
     {220, 40, 40},   // Red
@@ -93,7 +188,7 @@ bool drawCard(Player* player) {
     }
 
     if (!drawPile.empty()) {
-        player->hand.push_back(drawPile.top());
+        player->addCard(drawPile.top());
         drawPile.pop();
         return true;
     }
@@ -102,25 +197,19 @@ bool drawCard(Player* player) {
 
 bool hasMatch(Player* p = current) {
     if (discardPile.empty()) return true;
-    for (Card card : p->hand) {
-        if (card.color == discardPile.top().color) {
-            return true;
-        }
-    }
-    return false;
+    return p != nullptr && p->hasColor(discardPile.top().color);
 }
 
 void nextTurn() {
-    current = current->next;
-    drewCard = false;
+    Player* next = current->next;
+    changeState(next->isBot ? GameState::BotTurn : GameState::Ready);
+    current = next;
 
     if (current->isBot) {
-        hidden = false;
         message = "Bot is thinking...";
         botPending = true;
         botExecuteTime = chrono::steady_clock::now() + chrono::milliseconds(650);
     } else {
-        hidden = true;
         botPending = false;
         message = current->name + ": Click Ready";
     }
@@ -129,11 +218,11 @@ void nextTurn() {
 void newGame() {
     player1.name = "Player 1";
     player1.isBot = false;
-    player1.hand.clear();
+    player1.clearHand();
 
     player2.name = vsBotMode ? "AI Bot" : "Player 2";
     player2.isBot = vsBotMode;
-    player2.hand.clear();
+    player2.clearHand();
 
     player1.next = &player2;
     player1.prev = &player2;
@@ -165,22 +254,24 @@ void newGame() {
     discardPile.push(drawPile.top());
     drawPile.pop();
 
-    gameOver = false;
-    hidden = true;
-    drewCard = false;
+    gameGraph.reset();
+    syncGameFlags();
     botPending = false;
     message = "Player 1: Click Ready";
 }
 
 void playCard(int index) {
+    if (current == nullptr || hidden || gameOver || discardPile.empty() ||
+        index < 0 || index >= (int)current->hand.size()) return;
+
     Card card = current->hand[index];
 
     if (card.color == discardPile.top().color || (drewCard && !hasMatch())) {
         discardPile.push(card);
-        current->hand.erase(current->hand.begin() + index);
+        current->removeCard(index);
 
         if (current->hand.empty()) {
-            gameOver = true;
+            changeState(GameState::Won);
             botPending = false;
             message = current->name + " WINS!";
         } else {
@@ -191,36 +282,70 @@ void playCard(int index) {
     }
 }
 
+// Tree: internal nodes ask questions; leaves contain the bot's actions.
+enum class BotQuestion { HasMatch, AlreadyDrew, Leaf };
+enum class BotAction { None, PlayMatch, Draw, PlayAny };
+
+struct BotDecisionNode {
+    BotQuestion question;
+    BotAction action;
+    const BotDecisionNode* yes;
+    const BotDecisionNode* no;
+};
+
+const BotDecisionNode playMatchLeaf = {
+    BotQuestion::Leaf, BotAction::PlayMatch, nullptr, nullptr
+};
+const BotDecisionNode drawLeaf = {
+    BotQuestion::Leaf, BotAction::Draw, nullptr, nullptr
+};
+const BotDecisionNode playAnyLeaf = {
+    BotQuestion::Leaf, BotAction::PlayAny, nullptr, nullptr
+};
+const BotDecisionNode alreadyDrewNode = {
+    BotQuestion::AlreadyDrew, BotAction::None, &playAnyLeaf, &drawLeaf
+};
+const BotDecisionNode botTreeRoot = {
+    BotQuestion::HasMatch, BotAction::None, &playMatchLeaf, &alreadyDrewNode
+};
+
+BotAction decideBotAction() {
+    const BotDecisionNode* node = &botTreeRoot;
+    while (node->question != BotQuestion::Leaf) {
+        bool answer = node->question == BotQuestion::HasMatch
+                          ? hasMatch(current) : drewCard;
+        node = answer ? node->yes : node->no;
+    }
+    return node->action;
+}
+
 void executeBotTurn() {
     botPending = false;
-    if (gameOver || !current->isBot) return;
+    if (gameOver || !current || !current->isBot ||
+        (gameGraph.currentState() != GameState::BotTurn &&
+         gameGraph.currentState() != GameState::BotAfterDraw)) return;
 
-    int topColor = discardPile.top().color;
+    BotAction action = decideBotAction();
 
-    for (int i = 0; i < (int)current->hand.size(); i++) {
-        if (current->hand[i].color == topColor) {
-            playCard(i);
-            return;
-        }
+    if (action == BotAction::Draw) {
+        drawCard(current);
+        changeState(GameState::BotAfterDraw);
+        action = decideBotAction();
     }
 
-    if (!drewCard) {
-        bool drew = drawCard(current);
-        drewCard = true;
-
-        if (!drew) {
-            if (!current->hand.empty()) {
-                playCard(0);
-            } else {
-                nextTurn();
+    if (action == BotAction::PlayMatch) {
+        int topColor = discardPile.top().color;
+        for (int i = 0; i < (int)current->hand.size(); i++) {
+            if (current->hand[i].color == topColor) {
+                playCard(i);
+                return;
             }
-            return;
         }
-
-        if (current->hand.back().color == topColor) {
-            playCard((int)current->hand.size() - 1);
-        } else {
+    } else if (action == BotAction::PlayAny) {
+        if (!current->hand.empty()) {
             playCard(0);
+        } else {
+            nextTurn();
         }
     }
 }
@@ -280,7 +405,7 @@ void handleMouseClick(int mx, int my, int winW, int winH) {
 
     if (hidden) {
         if (clicked(mx, my, 340, 300, 140, 50)) {
-            hidden = false;
+            changeState(GameState::HumanTurn);
             message = current->name + "'s turn";
         }
         return;
@@ -291,7 +416,7 @@ void handleMouseClick(int mx, int my, int winW, int winH) {
             message = "You have a matching card!";
         } else if (!drewCard) {
             bool drew = drawCard(current);
-            drewCard = true;
+            changeState(GameState::HumanAfterDraw);
 
             if (!drew) {
                 if (current->hand.empty()) {
