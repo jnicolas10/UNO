@@ -1,4 +1,4 @@
-# UNO - Cross-Platform Desktop Edition (Windows & macOS)
+# ONE - Cross-Platform Desktop Edition (Windows & macOS)
 
 A zero-dependency desktop implementation of UNO written in C++ using native OS graphics APIs—**Win32 GDI** (`<windows.h>`) on Windows and **Cocoa / CoreGraphics** (`-framework Cocoa`) on macOS. Play pass-and-play against a friend or switch to single-player mode against an AI Bot.
 
